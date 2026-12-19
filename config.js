@@ -5,7 +5,7 @@ window.QH_CONFIG = {
   // Supabase dashboard > Project Settings > API > Project URL
   supabaseUrl: 'https://YOUR-PROJECT-REF.supabase.co',
   // Supabase dashboard > Project Settings > API Keys > Publishable key (or the legacy anon key)
-  supabaseKey: 'YOUR-PUBLISHABLE-KEY',
+  supabaseKey: 'sb_publishable_zZpDXUGnoX_ROzoFdUwFaw_JBzxqfk3',
   // The shared uploader account you create in Authentication > Users (see README).
   uploaderEmail: 'uploader@example.com',
 };
