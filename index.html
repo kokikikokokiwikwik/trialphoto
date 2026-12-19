@@ -1,0 +1,678 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Quiet hours</title>
+<meta name="claude:search" content="A minimal photo gallery with a masonry grid and a full-screen carousel viewer, modelled on Cosmos. Filter frames by tag, open any photo and swipe or use arrow keys to move between them. Visitors can add their own photos, which are kept in their browser and shown first. Starts with placeholder frames.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400&display=swap">
+<style>
+  /* Layout: quiet sticky bar, left-to-right masonry of uncropped frames, full-screen snap carousel with filmstrip, upload sheet. */
+  :root {
+    --bg: #f4f4f5;
+    --surface: #e7e7ea;
+    --fg: #141416;
+    --muted: #6b6b73;
+    --line: #dcdce0;
+    --accent: #3a49f0;
+    --danger: #c4372b;
+    --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-display: "Space Grotesk", "Inter", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+    --gap: 12px;
+    --veil: rgba(244, 244, 245, 0.96);
+    --scrim: rgba(20, 20, 22, 0.45);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0c0c0e; --surface: #17171a; --fg: #ececee; --muted: #8b8b94;
+      --line: #26262b; --accent: #939dff; --danger: #ff8a7c;
+      --veil: rgba(12, 12, 14, 0.96); --scrim: rgba(0, 0, 0, 0.6);
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0c0c0e; --surface: #17171a; --fg: #ececee; --muted: #8b8b94;
+    --line: #26262b; --accent: #939dff; --danger: #ff8a7c;
+    --veil: rgba(12, 12, 14, 0.96); --scrim: rgba(0, 0, 0, 0.6);
+    color-scheme: dark;
+  }
+
+  html { color-scheme: light; }
+  body { margin: 0; }
+  img { max-width: 100%; }
+  [hidden] { display: none !important; }
+  *, *::before, *::after { box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-body);
+    font-size: 14px;
+    line-height: 1.5;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 0 48px;
+  }
+  body::before {
+    content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px);
+    z-index: 10; background: var(--bg);
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  button:disabled { cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  .bar {
+    position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5;
+    background: var(--bg);
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+    grid-template-areas: "brand chips up";
+    gap: 10px 24px; padding-block: 18px 14px;
+    max-width: 1500px; margin: 0 auto;
+  }
+  .brand { grid-area: brand; display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+  .brand h1 { font: 600 18px/1 var(--font-display); letter-spacing: -0.01em; margin: 0; }
+  .brand span { color: var(--muted); font-size: 12px; }
+  .chips {
+    grid-area: chips; display: flex; gap: 6px; min-width: 0;
+    overflow-x: auto; scrollbar-width: none; padding-block: 2px;
+  }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip {
+    flex: none; padding: 6px 12px; border-radius: 999px;
+    color: var(--muted); border: 1px solid var(--line); font-size: 13px;
+    transition: color .15s, background .15s, border-color .15s;
+  }
+  .chip:hover { color: var(--fg); border-color: var(--muted); }
+  .chip[aria-pressed="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  .upbtn {
+    grid-area: up; display: inline-flex; align-items: center; gap: 8px;
+    padding: 8px 14px 8px 12px; border-radius: 999px; background: var(--fg); color: var(--bg);
+    font-size: 13px; font-weight: 500;
+  }
+  .upbtn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+  .upbtn[hidden] { display: none; }
+  @media (max-width: 700px) {
+    .bar { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "brand up" "chips chips"; }
+    .brand span { display: none; }
+  }
+
+  .grid { display: flex; gap: var(--gap); align-items: flex-start; max-width: 1500px; margin: 8px auto 0; }
+  .col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: var(--gap); }
+  .tile {
+    position: relative; display: block; width: 100%; overflow: hidden;
+    border-radius: 6px; background: var(--surface);
+  }
+  .tile img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .5s cubic-bezier(.2,.7,.2,1); }
+  .tile .cap {
+    position: absolute; inset: auto 0 0 0; padding: 28px 12px 10px; color: #fff;
+    background: linear-gradient(to top, rgba(0,0,0,.55), rgba(0,0,0,0));
+    opacity: 0; transition: opacity .2s; text-align: left; pointer-events: none;
+  }
+  .tile .cap b { display: block; font: 500 13px/1.3 var(--font-body); }
+  .tile .cap i { font: normal 11px/1.3 var(--font-mono); opacity: .8; }
+  @media (hover: hover) {
+    .tile:hover .cap { opacity: 1; }
+    .tile:hover img { transform: scale(1.025); }
+  }
+  .tile:focus-visible .cap { opacity: 1; }
+
+  .foot { max-width: 1500px; margin: 28px auto 0; color: var(--muted); font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+
+  /* Viewer */
+  .lb {
+    position: fixed; inset: 0; z-index: 50; background: var(--veil);
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+    display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto;
+    padding: env(safe-area-inset-top, 0px) max(16px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(16px, env(safe-area-inset-left, 0px));
+  }
+  .lb[hidden] { display: none; }
+  .lb-top { display: flex; align-items: center; justify-content: space-between; padding-block: 14px 8px; }
+  .count { font: 400 12px/1 var(--font-mono); color: var(--muted); letter-spacing: .04em; }
+  .icon-btn {
+    width: 40px; height: 40px; border-radius: 999px; display: grid; place-items: center;
+    border: 1px solid var(--line); background: var(--bg); color: var(--fg);
+    transition: border-color .15s, opacity .15s;
+  }
+  .icon-btn:hover { border-color: var(--muted); }
+  .icon-btn:disabled { opacity: .3; }
+  .icon-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .stage { position: relative; min-height: 0; }
+  .track {
+    height: 100%; display: flex; overflow-x: auto; scroll-snap-type: x mandatory;
+    scrollbar-width: none; overscroll-behavior-x: contain;
+  }
+  .track::-webkit-scrollbar { display: none; }
+  .slide {
+    flex: 0 0 100%; min-width: 0; height: 100%; scroll-snap-align: center; scroll-snap-stop: always;
+    display: flex; align-items: center; justify-content: center; padding: 4px 0;
+  }
+  .slide img { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; border-radius: 4px; background: var(--surface); }
+  .nav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; }
+  .nav.prev { left: 0; }
+  .nav.next { right: 0; }
+  .meta {
+    display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+    gap: 4px 24px; padding-block: 14px 10px;
+  }
+  .meta h2 { margin: 0; font: 600 16px/1.3 var(--font-display); letter-spacing: -0.005em; overflow-wrap: anywhere; }
+  .meta .place { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  .meta-r { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+  .meta .exif { margin: 0; font: 400 12px/1.4 var(--font-mono); color: var(--muted); }
+  .linkbtn { font-size: 12px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+  .linkbtn:hover { color: var(--fg); }
+  .linkbtn.armed { color: var(--danger); }
+  .thumbs {
+    display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-block: 4px 14px;
+  }
+  .thumbs::-webkit-scrollbar { display: none; }
+  .thumb { flex: none; height: 48px; border-radius: 3px; overflow: hidden; opacity: .45; outline-offset: 2px; transition: opacity .15s; background: var(--surface); }
+  .thumb img { display: block; height: 100%; width: auto; }
+  .thumb:hover { opacity: .8; }
+  .thumb[aria-current="true"] { opacity: 1; outline: 1.5px solid var(--fg); }
+
+  /* Upload sheet */
+  .up {
+    position: fixed; inset: 0; z-index: 60; background: var(--scrim);
+    display: grid; place-items: center;
+    padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+  }
+  .up[hidden] { display: none; }
+  .sheet {
+    width: 100%; max-width: 520px; max-height: 100%; overflow-y: auto;
+    background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 20px;
+    display: flex; flex-direction: column; gap: 16px;
+  }
+  .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .sheet-head h2 { margin: 0; font: 600 16px/1.3 var(--font-display); }
+  .drop {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    padding: 28px 16px; text-align: center; cursor: pointer;
+    border: 1px dashed var(--muted); border-radius: 8px; color: var(--fg);
+    transition: background .15s, border-color .15s;
+  }
+  .drop small { color: var(--muted); font-size: 12px; }
+  .drop:hover, .drop.over, .drop:focus-within { background: var(--surface); border-color: var(--fg); }
+  .queue { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+  .queue:empty { display: none; }
+  .qrow { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+  .qrow img { width: 48px; height: 48px; object-fit: cover; border-radius: 4px; background: var(--surface); display: block; }
+  .qmain { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .qstatus { font-size: 12px; color: var(--muted); }
+  .qstatus.err { color: var(--danger); }
+  .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .field span { font-size: 12px; color: var(--muted); }
+  input[type="text"] {
+    width: 100%; min-width: 0; font: inherit; color: var(--fg); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px;
+  }
+  input[type="text"]::placeholder { color: var(--muted); opacity: .7; }
+  .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 480px) { .fields { grid-template-columns: minmax(0, 1fr); } }
+  .msg { margin: 0; min-height: 1.5em; font-size: 12px; color: var(--muted); }
+  .msg.err { color: var(--danger); }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; }
+  .btn { padding: 9px 16px; border-radius: 999px; font-size: 13px; font-weight: 500; border: 1px solid var(--line); }
+  .btn:hover { border-color: var(--muted); }
+  .btn.primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  .btn:disabled { opacity: .4; }
+
+  @media (max-width: 560px) { .nav { display: none; } }
+  @media (prefers-reduced-motion: reduce) {
+    .tile img, .tile .cap, .chip, .drop { transition: none; }
+  }
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><h1>Quiet hours</h1><span id="total"></span></div>
+  <nav class="chips" id="chips" aria-label="Filter by tag"></nav>
+  <button class="upbtn" id="upOpen" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Upload</button>
+</header>
+
+<main>
+  <div class="grid" id="grid" aria-live="polite"></div>
+  <div class="foot">
+    <span>Sample frames are placeholders. Photos you upload are saved in this browser only and appear first.</span>
+    <span id="upNote" hidden>Uploading is not available in this browser.</span>
+  </div>
+</main>
+
+<div class="lb" id="lb" role="dialog" aria-modal="true" aria-label="Photo viewer" hidden>
+  <div class="lb-top">
+    <span class="count" id="count"></span>
+    <button class="icon-btn" id="close" aria-label="Close viewer"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="stage">
+    <button class="icon-btn nav prev" id="prev" aria-label="Previous photo"><svg viewBox="0 0 24 24"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg></button>
+    <div class="track" id="track" tabindex="0" aria-label="Photos"></div>
+    <button class="icon-btn nav next" id="next" aria-label="Next photo"><svg viewBox="0 0 24 24"><path d="M9.5 5.5L16 12l-6.5 6.5"/></svg></button>
+  </div>
+  <div class="meta">
+    <div><h2 id="mTitle"></h2><p class="place" id="mPlace"></p></div>
+    <div class="meta-r"><p class="exif" id="mExif"></p><button class="linkbtn" id="del" hidden>Delete photo</button></div>
+  </div>
+  <div class="thumbs" id="thumbs" aria-label="Filmstrip"></div>
+</div>
+
+<div class="up" id="up" role="dialog" aria-modal="true" aria-labelledby="upTitle" hidden>
+  <div class="sheet">
+    <div class="sheet-head">
+      <h2 id="upTitle">Add photos</h2>
+      <button class="icon-btn" id="upClose" aria-label="Close upload"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <label class="drop" id="drop" for="file">
+      <span>Choose photos or drop them here</span>
+      <small>JPEG, PNG or WebP. Large photos are resized to 2400px.</small>
+      <input class="sr" type="file" id="file" accept="image/jpeg,image/png,image/webp" multiple>
+    </label>
+    <ul class="queue" id="queue"></ul>
+    <div class="fields">
+      <label class="field"><span>Place (optional)</span><input type="text" id="upPlace" maxlength="80" placeholder="Where was this taken?"></label>
+      <label class="field"><span>Tags (optional)</span><input type="text" id="upTags" maxlength="80" placeholder="Forest, Mist"></label>
+    </div>
+    <p class="msg" id="upMsg" role="status"></p>
+    <div class="actions">
+      <button class="btn" id="upCancel">Cancel</button>
+      <button class="btn primary" id="upGo" disabled>Add to gallery</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const SEED = [
+  {"src": "img/dusk-ridge.jpg", "w": 900, "h": 1200, "title": "Dusk over the ridge", "place": "Cordillera Central", "tags": ["Landscape", "Dusk"], "exif": "35mm · f/8 · 1/125 · ISO 100"},
+  {"src": "img/salt-flat.jpg", "w": 1200, "h": 800, "title": "Salt flat, noon", "place": "Uyuni", "tags": ["Landscape", "Minimal"], "exif": "24mm · f/11 · 1/500 · ISO 64"},
+  {"src": "img/night-pass.jpg", "w": 900, "h": 1100, "title": "Night pass", "place": "Kennon Road", "tags": ["Night", "Landscape"], "exif": "20mm · f/2.8 · 15s · ISO 3200"},
+  {"src": "img/sand-lines.jpg", "w": 1000, "h": 1000, "title": "Sand lines", "place": "Erg Chebbi", "tags": ["Landscape", "Warm"], "exif": "50mm · f/9 · 1/250 · ISO 100"},
+  {"src": "img/harbor-fog.jpg", "w": 1200, "h": 760, "title": "Harbor, fog", "place": "Port of Hakodate", "tags": ["Mist", "Minimal"], "exif": "85mm · f/4 · 1/200 · ISO 200"},
+  {"src": "img/pine-hour.jpg", "w": 900, "h": 1300, "title": "Pine hour", "place": "Mount Pulag", "tags": ["Forest", "Mist"], "exif": "70mm · f/5.6 · 1/160 · ISO 160"},
+  {"src": "img/tide-study.jpg", "w": 1100, "h": 800, "title": "Tide study I", "place": "Batanes", "tags": ["Abstract", "Sea"], "exif": "100mm · f/3.2 · 1/1000 · ISO 100"},
+  {"src": "img/terracotta.jpg", "w": 900, "h": 1100, "title": "Terracotta wall", "place": "Oaxaca", "tags": ["Abstract", "Warm"], "exif": "35mm · f/4 · 1/320 · ISO 100"},
+  {"src": "img/blue-hour.jpg", "w": 1200, "h": 750, "title": "Blue hour", "place": "Lake Biwa", "tags": ["Dusk", "Landscape"], "exif": "28mm · f/5.6 · 1/30 · ISO 400"},
+  {"src": "img/moss-stone.jpg", "w": 900, "h": 1200, "title": "Moss and stone", "place": "Yakushima", "tags": ["Forest", "Abstract"], "exif": "60mm · f/2.8 · 1/60 · ISO 800"},
+  {"src": "img/rice-terrace.jpg", "w": 1000, "h": 1000, "title": "Terraces after rain", "place": "Banaue", "tags": ["Landscape", "Forest"], "exif": "40mm · f/7.1 · 1/200 · ISO 100"},
+  {"src": "img/ash-sky.jpg", "w": 1200, "h": 800, "title": "Ash sky", "place": "Mount Mayon", "tags": ["Mist", "Minimal"], "exif": "24mm · f/8 · 1/320 · ISO 100"},
+  {"src": "img/pink-fade.jpg", "w": 900, "h": 1150, "title": "Pink fade", "place": "Kyoto", "tags": ["Abstract", "Warm"], "exif": "50mm · f/1.8 · 1/500 · ISO 100"},
+  {"src": "img/granite-coast.jpg", "w": 1200, "h": 780, "title": "Granite coast", "place": "Seoraksan", "tags": ["Sea", "Landscape"], "exif": "35mm · f/10 · 1/400 · ISO 100"},
+  {"src": "img/lantern-dark.jpg", "w": 900, "h": 1250, "title": "Lantern, after dark", "place": "Hoi An", "tags": ["Night", "Warm"], "exif": "50mm · f/1.4 · 1/60 · ISO 1600"},
+  {"src": "img/glacier-cut.jpg", "w": 1000, "h": 1000, "title": "Glacier, cut", "place": "Patagonia", "tags": ["Landscape", "Minimal"], "exif": "28mm · f/8 · 1/640 · ISO 100"},
+  {"src": "img/dune-shadow.jpg", "w": 900, "h": 1100, "title": "Dune shadow", "place": "Wahiba Sands", "tags": ["Landscape", "Warm"], "exif": "55mm · f/8 · 1/320 · ISO 100"}
+];
+const $ = (id) => document.getElementById(id);
+const grid = $('grid'), chipsEl = $('chips'), lb = $('lb'), track = $('track'), thumbsEl = $('thumbs'), up = $('up');
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const pad = (n) => String(n).padStart(2, '0');
+
+/* Uploads are stored in this browser (IndexedDB). They are not sent anywhere. */
+let uploads = [];          // this browser's saved uploads, newest first
+let storeOk = false;       // IndexedDB is usable
+let pending = false;       // a refresh arrived while the viewer was open
+
+const seeds = SEED.map((p, i) => ({ key: 's:' + i, src: p.src, w: p.w, h: p.h, title: p.title, place: p.place, tags: p.tags, exif: p.exif, uploaded: false }));
+let all = [], visible = [], activeTag = 'All', current = 0, opener = null;
+
+function str(v, n) { return typeof v === 'string' ? v.trim().slice(0, n) : ''; }
+const urlCache = new Map();
+function normalize(row) {
+  let w = Number(row.w), h = Number(row.h);
+  if (!(w > 0 && h > 0 && w < 20000 && h < 20000)) { w = 1000; h = 1000; }
+  const at = Number(row.at) || 0;
+  const tags = Array.isArray(row.tags) ? row.tags.map((t) => str(t, 24)).filter(Boolean).slice(0, 5) : [];
+  const when = at ? new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  if (!urlCache.has(row.id)) urlCache.set(row.id, URL.createObjectURL(row.blob));
+  return {
+    key: 'u:' + row.id, src: urlCache.get(row.id), w, h, at, id: row.id,
+    title: str(row.title, 80) || 'Untitled', place: str(row.place, 80),
+    tags: ['Uploads', ...tags.filter((t) => t !== 'Uploads')],
+    exif: when ? 'Uploaded ' + when : 'Uploaded', uploaded: true,
+  };
+}
+
+/* Tiles are cached by key so loaded images survive filtering and re-layout. */
+const tileCache = new Map();
+function tileFor(p) {
+  let b = tileCache.get(p.key);
+  if (b) return b;
+  b = document.createElement('button');
+  b.className = 'tile';
+  b.style.aspectRatio = p.w + ' / ' + p.h;
+  b.setAttribute('aria-label', 'Open ' + p.title);
+  const img = document.createElement('img');
+  img.loading = 'lazy'; img.alt = p.place ? p.title + ', ' + p.place : p.title; img.src = p.src;
+  img.addEventListener('error', () => { img.style.visibility = 'hidden'; });
+  const cap = document.createElement('span'); cap.className = 'cap';
+  const t = document.createElement('b'); t.textContent = p.title;
+  const pl = document.createElement('i'); pl.textContent = p.place;
+  cap.append(t, pl);
+  b.append(img, cap);
+  b.addEventListener('click', () => openViewer(visible.findIndex((x) => x.key === p.key), b));
+  tileCache.set(p.key, b);
+  return b;
+}
+
+function colCount() {
+  const w = grid.clientWidth;
+  return w >= 1100 ? 4 : w >= 700 ? 3 : 2;
+}
+let lastCols = 0;
+function layout(force) {
+  const n = colCount();
+  if (!force && n === lastCols) return;
+  lastCols = n;
+  const cols = Array.from({ length: n }, () => { const c = document.createElement('div'); c.className = 'col'; return c; });
+  const h = new Array(n).fill(0);
+  visible.forEach((p) => {
+    let k = 0;
+    for (let j = 1; j < n; j++) if (h[j] < h[k]) k = j;
+    cols[k].appendChild(tileFor(p));
+    h[k] += p.h / p.w;
+  });
+  grid.replaceChildren(...cols);
+}
+
+function buildChips() {
+  const tags = ['All', ...new Set(all.flatMap((p) => p.tags))];
+  if (!tags.includes(activeTag)) activeTag = 'All';
+  chipsEl.replaceChildren(...tags.map((t) => {
+    const b = document.createElement('button');
+    b.className = 'chip'; b.textContent = t;
+    b.setAttribute('aria-pressed', String(t === activeTag));
+    b.addEventListener('click', () => {
+      activeTag = t;
+      applyFilter();
+      [...chipsEl.children].forEach((c) => c.setAttribute('aria-pressed', String(c.textContent === t)));
+      layout(true);
+    });
+    return b;
+  }));
+}
+function applyFilter() {
+  visible = all.filter((p) => activeTag === 'All' || p.tags.includes(activeTag));
+}
+function recompute() {
+  all = [...uploads, ...seeds];
+  $('total').textContent = all.length + ' frames';
+  buildChips();
+  applyFilter();
+  layout(true);
+}
+
+/* Viewer */
+function buildViewer() {
+  track.replaceChildren(...visible.map((p) => {
+    const s = document.createElement('div');
+    s.className = 'slide';
+    const img = document.createElement('img');
+    img.src = p.src; img.alt = p.place ? p.title + ', ' + p.place : p.title; img.loading = 'lazy'; img.decoding = 'async';
+    s.appendChild(img);
+    s.addEventListener('click', (e) => { if (e.target === s) closeViewer(); });
+    return s;
+  }));
+  thumbsEl.replaceChildren(...visible.map((p, pos) => {
+    const b = document.createElement('button');
+    b.className = 'thumb';
+    b.setAttribute('aria-label', 'Go to ' + p.title);
+    b.style.aspectRatio = p.w + ' / ' + p.h;
+    const img = document.createElement('img'); img.alt = ''; img.src = p.src;
+    b.appendChild(img);
+    b.addEventListener('click', () => go(pos));
+    return b;
+  }));
+}
+
+function canDelete(p) { return !!p.uploaded; }
+let armTimer = 0;
+function disarm() { clearTimeout(armTimer); armTimer = 0; const d = $('del'); d.textContent = 'Delete photo'; d.classList.remove('armed'); }
+
+function paint(pos) {
+  current = pos;
+  const p = visible[pos];
+  if (!p) return;
+  $('count').textContent = pad(pos + 1) + ' / ' + pad(visible.length);
+  $('mTitle').textContent = p.title;
+  $('mPlace').textContent = p.place;
+  $('mExif').textContent = p.exif;
+  disarm();
+  $('del').hidden = !canDelete(p);
+  $('prev').disabled = pos === 0;
+  $('next').disabled = pos === visible.length - 1;
+  [...thumbsEl.children].forEach((b, k) => b.setAttribute('aria-current', String(k === pos)));
+  const t = thumbsEl.children[pos];
+  if (t) thumbsEl.scrollTo({ left: t.offsetLeft - (thumbsEl.clientWidth - t.offsetWidth) / 2, behavior: reduce ? 'auto' : 'smooth' });
+}
+
+function go(pos, instant) {
+  pos = Math.max(0, Math.min(visible.length - 1, pos));
+  const s = track.children[pos];
+  if (s) s.scrollIntoView({ behavior: instant || reduce ? 'auto' : 'smooth', inline: 'center', block: 'nearest' });
+  paint(pos);
+}
+
+function lockScroll(on) { document.documentElement.style.overflow = on ? 'hidden' : ''; }
+function openViewer(pos, from) {
+  if (pos < 0) pos = 0;
+  opener = from || null;
+  buildViewer();
+  lb.hidden = false;
+  lockScroll(true);
+  track.scrollLeft = pos * track.clientWidth;
+  paint(pos);
+  $('close').focus({ preventScroll: true });
+}
+function closeViewer() {
+  lb.hidden = true;
+  lockScroll(false);
+  if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+  if (pending) { pending = false; recompute(); }
+}
+
+let raf = 0;
+track.addEventListener('scroll', () => {
+  cancelAnimationFrame(raf);
+  raf = requestAnimationFrame(() => {
+    const pos = Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
+    if (pos !== current && pos >= 0 && pos < visible.length) paint(pos);
+  });
+}, { passive: true });
+
+$('prev').addEventListener('click', () => go(current - 1));
+$('next').addEventListener('click', () => go(current + 1));
+$('close').addEventListener('click', closeViewer);
+
+/* Two-step delete: the first press arms it, the second removes the photo from this browser. */
+$('del').addEventListener('click', async () => {
+  const p = visible[current];
+  if (!p || !canDelete(p)) return;
+  const d = $('del');
+  if (!armTimer) {
+    d.textContent = 'Press again to delete'; d.classList.add('armed');
+    armTimer = setTimeout(disarm, 4000);
+    return;
+  }
+  disarm(); d.disabled = true;
+  try {
+    await idbDelete(p.id);
+    uploads = uploads.filter((x) => x.id !== p.id);
+    const u = urlCache.get(p.id); if (u) { URL.revokeObjectURL(u); urlCache.delete(p.id); }
+    pending = true;
+    closeViewer();
+  } catch (e) {
+    $('mExif').textContent = "Couldn't delete this photo.";
+  } finally { d.disabled = false; }
+});
+
+/* Upload sheet */
+let queue = [];
+let upBusy = false;
+function msg(text, err) { const m = $('upMsg'); m.textContent = text || ''; m.classList.toggle('err', !!err); }
+function syncGo() { $('upGo').disabled = upBusy || !queue.some((q) => q.state === 'ready' || q.state === 'error'); }
+function clearQueue() { queue.forEach((q) => URL.revokeObjectURL(q.url)); queue = []; $('queue').replaceChildren(); syncGo(); }
+
+function addFiles(files) {
+  const ok = ['image/jpeg', 'image/png', 'image/webp'];
+  for (const f of files) {
+    if (queue.length >= 20) { msg('Up to 20 photos at a time.', true); break; }
+    const q = { file: f, url: URL.createObjectURL(f), state: 'ready' };
+    const li = document.createElement('li'); li.className = 'qrow';
+    const img = document.createElement('img'); img.alt = ''; img.src = q.url;
+    const main = document.createElement('div'); main.className = 'qmain';
+    const inp = document.createElement('input'); inp.type = 'text'; inp.maxLength = 80;
+    inp.id = 'qt' + Math.random().toString(36).slice(2, 8);
+    inp.setAttribute('aria-label', 'Title for ' + f.name);
+    inp.value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 80);
+    const st = document.createElement('span'); st.className = 'qstatus';
+    main.append(inp, st);
+    const rm = document.createElement('button'); rm.className = 'icon-btn'; rm.setAttribute('aria-label', 'Remove ' + f.name);
+    rm.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+    rm.addEventListener('click', () => { if (upBusy) return; URL.revokeObjectURL(q.url); queue = queue.filter((x) => x !== q); li.remove(); syncGo(); });
+    li.append(img, main, rm);
+    q.inp = inp; q.st = st; q.li = li;
+    if (!ok.includes(f.type)) { q.state = 'invalid'; st.textContent = 'Use JPEG, PNG or WebP.'; st.classList.add('err'); }
+    else if (f.size > 60 * 1024 * 1024) { q.state = 'invalid'; st.textContent = 'Larger than 60 MB.'; st.classList.add('err'); }
+    queue.push(q);
+    $('queue').appendChild(li);
+  }
+  syncGo();
+}
+
+function openUp() {
+  clearQueue(); msg('');
+  up.hidden = false; lockScroll(true);
+  $('upClose').focus({ preventScroll: true });
+}
+function closeUp() {
+  if (upBusy) return;
+  up.hidden = true; clearQueue();
+  if (lb.hidden) lockScroll(false);
+  $('upOpen').focus({ preventScroll: true });
+}
+
+async function prep(file) {
+  let bmp;
+  try { bmp = await createImageBitmap(file); } catch (e) { throw { code: 'unreadable' }; }
+  const s = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+  const w = Math.max(1, Math.round(bmp.width * s)), h = Math.max(1, Math.round(bmp.height * s));
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, w, h); cx.drawImage(bmp, 0, 0, w, h);
+  if (bmp.close) bmp.close();
+  const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.86));
+  if (!blob) throw { code: 'unreadable' };
+  return { blob, w, h };
+}
+function reason(e) {
+  switch (e && (e.code || (e.name === 'QuotaExceededError' ? 'quota_exceeded' : ''))) {
+    case 'unreadable': return "Couldn't read this image.";
+    case 'too_large': return 'This file is too large.';
+    case 'unsupported_type': return 'This file type is not supported.';
+    case 'quota_or_state': return 'Storage for this page is full.';
+    case 'quota_exceeded': return 'This browser has no room left for more photos.';
+    case 'rate_limited': return 'Too many uploads at once. Try again in a moment.';
+    default: return "Couldn't save this photo.";
+  }
+}
+
+async function startUpload() {
+  if (!storeOk || upBusy) return;
+  upBusy = true; syncGo(); msg('');
+  const place = str($('upPlace').value, 80);
+  const tags = $('upTags').value.split(',').map((t) => str(t, 24)).filter(Boolean).slice(0, 5);
+  let added = 0, failed = 0, stop = false;
+  for (const q of queue) {
+    if (stop) break;
+    if (q.state === 'done') continue;
+    if (q.state === 'invalid') { failed++; continue; }
+    try {
+      q.st.classList.remove('err'); q.st.textContent = 'Resizing…';
+      const { blob, w, h } = await prep(q.file);
+      q.st.textContent = 'Saving…';
+      const id = (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2));
+      const row = { id, blob, w, h, title: str(q.inp.value, 80) || 'Untitled', place, tags, at: Date.now() };
+      await idbPut(row);
+      uploads = [normalize(row), ...uploads];
+      q.state = 'done'; q.st.textContent = 'Added'; added++;
+    } catch (e) {
+      q.state = 'error'; failed++;
+      q.st.textContent = reason(e); q.st.classList.add('err');
+      if (e && e.name === 'QuotaExceededError') stop = true;
+    }
+  }
+  upBusy = false; syncGo();
+  if (added) { uploads.sort((a, b) => b.at - a.at); refresh(); }
+  if (!failed) { closeUp(); return; }
+  msg(added ? added + ' added. Fix or remove the rest, then try again.' : 'Nothing was added.', true);
+}
+
+$('upOpen').addEventListener('click', openUp);
+$('upClose').addEventListener('click', closeUp);
+$('upCancel').addEventListener('click', closeUp);
+$('upGo').addEventListener('click', startUpload);
+$('file').addEventListener('change', (e) => { addFiles([...e.target.files]); e.target.value = ''; });
+up.addEventListener('click', (e) => { if (e.target === up) closeUp(); });
+['dragenter', 'dragover'].forEach((t) => document.addEventListener(t, (e) => {
+  if (!canUpload() || !e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return;
+  e.preventDefault(); if (!up.hidden) $('drop').classList.add('over');
+}));
+['dragleave', 'drop'].forEach((t) => document.addEventListener(t, () => $('drop').classList.remove('over')));
+document.addEventListener('drop', (e) => {
+  if (!canUpload() || !e.dataTransfer || !e.dataTransfer.files.length) return;
+  e.preventDefault();
+  if (up.hidden) openUp();
+  addFiles([...e.dataTransfer.files]);
+});
+
+document.addEventListener('keydown', (e) => {
+  if (!up.hidden) { if (e.key === 'Escape') closeUp(); return; }
+  if (lb.hidden) return;
+  if (e.key === 'Escape') closeViewer();
+  else if (e.key === 'ArrowRight') { e.preventDefault(); go(current + 1); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); go(current - 1); }
+  else if (e.key === 'Home') { e.preventDefault(); go(0); }
+  else if (e.key === 'End') { e.preventDefault(); go(visible.length - 1); }
+});
+addEventListener('resize', () => {
+  layout(false);
+  if (!lb.hidden) track.scrollLeft = current * track.clientWidth;
+});
+
+/* Local store */
+let idbP = null;
+function conn() {
+  if (idbP) return idbP;
+  idbP = new Promise((res, rej) => {
+    const r = indexedDB.open('quiet-hours', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('photos', { keyPath: 'id' });
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+  return idbP;
+}
+async function idbAll() {
+  const d = await conn();
+  return new Promise((res, rej) => { const q = d.transaction('photos').objectStore('photos').getAll(); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+}
+async function idbPut(row) {
+  const d = await conn();
+  return new Promise((res, rej) => { const t = d.transaction('photos', 'readwrite'); t.objectStore('photos').put(row); t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); });
+}
+async function idbDelete(id) {
+  const d = await conn();
+  return new Promise((res, rej) => { const t = d.transaction('photos', 'readwrite'); t.objectStore('photos').delete(id); t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); });
+}
+function canUpload() { return storeOk; }
+function refresh() { if (!lb.hidden) { pending = true; return; } recompute(); }
+
+recompute();
+(async () => {
+  try {
+    if (!window.indexedDB) throw new Error('no idb');
+    uploads = (await idbAll()).map(normalize).sort((a, b) => b.at - a.at);
+    storeOk = true;
+  } catch (e) { storeOk = false; }
+  if (storeOk) { $('upOpen').hidden = false; refresh(); } else { $('upNote').hidden = false; }
+})();
+</script>
+</body>
+</html>
