@@ -3,7 +3,7 @@
 // database rules in setup.sql allow. Never put the service_role / secret key here.
 window.QH_CONFIG = {
   // Supabase dashboard > Project Settings > API > Project URL
-  supabaseUrl: 'https://YOUR-PROJECT-REF.supabase.co',
+  supabaseUrl: 'https://ixltzzyllvcjcvgnvwip.supabase.co',
   // Supabase dashboard > Project Settings > API Keys > Publishable key (or the legacy anon key)
   supabaseKey: 'sb_publishable_zZpDXUGnoX_ROzoFdUwFaw_JBzxqfk3',
   // The shared uploader account you create in Authentication > Users (see README).
