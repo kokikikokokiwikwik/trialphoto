@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Quiet hours</title>
-<meta name="claude:search" content="A minimal photo gallery with a masonry grid and a full-screen carousel viewer, modelled on Cosmos. Filter frames by tag, open any photo and swipe or use arrow keys to move between them. Visitors can add their own photos, which are kept in their browser and shown first. Starts with placeholder frames.">
+<meta name="description" content="A minimal photo gallery with a masonry grid and a full-screen carousel viewer. Anyone can browse; people with the gallery password can upload photos that everyone then sees.">
+<script src="config.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400&display=swap">
@@ -204,15 +205,18 @@
   .qstatus.err { color: var(--danger); }
   .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .field span { font-size: 12px; color: var(--muted); }
-  input[type="text"] {
+  input[type="text"], input[type="password"] {
     width: 100%; min-width: 0; font: inherit; color: var(--fg); background: var(--bg);
     border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px;
   }
-  input[type="text"]::placeholder { color: var(--muted); opacity: .7; }
+  input[type="text"]::placeholder, input[type="password"]::placeholder { color: var(--muted); opacity: .7; }
   .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   @media (max-width: 480px) { .fields { grid-template-columns: minmax(0, 1fr); } }
   .msg { margin: 0; min-height: 1.5em; font-size: 12px; color: var(--muted); }
   .msg.err { color: var(--danger); }
+  .sheet-head h2 { margin-right: auto; }
+  .uploader, .gate { display: flex; flex-direction: column; gap: 16px; }
+  .gate-copy { margin: 0; color: var(--muted); }
   .actions { display: flex; justify-content: flex-end; gap: 8px; }
   .btn { padding: 9px 16px; border-radius: 999px; font-size: 13px; font-weight: 500; border: 1px solid var(--line); }
   .btn:hover { border-color: var(--muted); }
@@ -235,8 +239,8 @@
 <main>
   <div class="grid" id="grid" aria-live="polite"></div>
   <div class="foot">
-    <span>Sample frames are placeholders. Photos you upload are saved in this browser only and appear first.</span>
-    <span id="upNote" hidden>Uploading is not available in this browser.</span>
+    <span>Sample frames are placeholders. Uploaded photos appear first.</span>
+    <span id="upNote" hidden>Uploads are off until the Supabase details are added to config.js.</span>
   </div>
 </main>
 
@@ -261,8 +265,19 @@
   <div class="sheet">
     <div class="sheet-head">
       <h2 id="upTitle">Add photos</h2>
+      <button class="linkbtn" id="lockBtn" type="button" hidden>Lock</button>
       <button class="icon-btn" id="upClose" aria-label="Close upload"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
+    <form class="gate" id="gate" autocomplete="off">
+      <p class="gate-copy">Uploading needs the gallery password.</p>
+      <label class="field"><span>Password</span><input type="password" id="gatePw" autocomplete="current-password"></label>
+      <p class="msg" id="gateMsg" role="status"></p>
+      <div class="actions">
+        <button type="button" class="btn" id="gateCancel">Cancel</button>
+        <button type="submit" class="btn primary" id="gateGo">Unlock</button>
+      </div>
+    </form>
+    <div class="uploader" id="uploader" hidden>
     <label class="drop" id="drop" for="file">
       <span>Choose photos or drop them here</span>
       <small>JPEG, PNG or WebP. Large photos are resized to 2400px.</small>
@@ -277,6 +292,7 @@
     <div class="actions">
       <button class="btn" id="upCancel">Cancel</button>
       <button class="btn primary" id="upGo" disabled>Add to gallery</button>
+    </div>
     </div>
   </div>
 </div>
@@ -301,30 +317,108 @@ const SEED = [
   {"src": "img/glacier-cut.jpg", "w": 1000, "h": 1000, "title": "Glacier, cut", "place": "Patagonia", "tags": ["Landscape", "Minimal"], "exif": "28mm · f/8 · 1/640 · ISO 100"},
   {"src": "img/dune-shadow.jpg", "w": 900, "h": 1100, "title": "Dune shadow", "place": "Wahiba Sands", "tags": ["Landscape", "Warm"], "exif": "55mm · f/8 · 1/320 · ISO 100"}
 ];
+/*BACKEND-START*/
+/* Supabase over plain fetch: Auth (one shared uploader account), Storage (public bucket "photos"), Postgres table "photos". */
+const Backend = (() => {
+  const cfg = (typeof window !== 'undefined' && window.QH_CONFIG) || {};
+  const base = String(cfg.supabaseUrl || '').replace(/\/+$/, '');
+  const key = String(cfg.supabaseKey || '');
+  const email = String(cfg.uploaderEmail || 'uploader@example.com');
+  const configured = /^https?:\/\//.test(base) && key.length > 20 && !/YOUR/i.test(base + key);
+  const SKEY = 'qh-session';
+  let session = null;
+  try { session = JSON.parse(localStorage.getItem(SKEY) || 'null'); } catch (e) { session = null; }
+  if (session && !session.refresh_token) session = null;
+  const save = () => { try { if (session) localStorage.setItem(SKEY, JSON.stringify(session)); else localStorage.removeItem(SKEY); } catch (e) { /* storage blocked */ } };
+  const fail = (status) => ({ code: status === 401 ? 'locked' : status === 403 ? 'forbidden' : status === 413 ? 'too_large' : status === 429 ? 'rate_limited' : 'server', status });
+  async function call(path, init) {
+    try { return await fetch(base + path, init); } catch (e) { throw { code: 'network' }; }
+  }
+  const json = { 'Content-Type': 'application/json' };
+  function take(j) {
+    session = { access_token: j.access_token, refresh_token: j.refresh_token, expires_at: Date.now() + (Number(j.expires_in) || 3600) * 1000 };
+    save();
+  }
+  async function signIn(password) {
+    const r = await call('/auth/v1/token?grant_type=password', { method: 'POST', headers: Object.assign({ apikey: key }, json), body: JSON.stringify({ email, password }) });
+    if (r.status === 400 || r.status === 401) throw { code: 'bad_password' };
+    if (!r.ok) throw fail(r.status);
+    take(await r.json());
+  }
+  async function refresh() {
+    if (!session) throw { code: 'locked' };
+    const r = await call('/auth/v1/token?grant_type=refresh_token', { method: 'POST', headers: Object.assign({ apikey: key }, json), body: JSON.stringify({ refresh_token: session.refresh_token }) });
+    if (r.status === 400 || r.status === 401) { session = null; save(); throw { code: 'locked' }; }
+    if (!r.ok) throw fail(r.status);
+    take(await r.json());
+  }
+  async function authed(path, init, retried) {
+    if (!session) throw { code: 'locked' };
+    if (session.expires_at - Date.now() < 60000) await refresh();
+    const headers = Object.assign({}, init.headers, { apikey: key, Authorization: 'Bearer ' + session.access_token });
+    const r = await call(path, Object.assign({}, init, { headers }));
+    if (r.status === 401 && !retried) { await refresh(); return authed(path, init, true); }
+    return r;
+  }
+  async function list() {
+    const r = await call('/rest/v1/photos?select=id,title,place,tags,w,h,created_at&order=created_at.desc&limit=500', { headers: { apikey: key } });
+    if (!r.ok) throw fail(r.status);
+    const rows = await r.json();
+    return Array.isArray(rows) ? rows : [];
+  }
+  async function removeFiles(id) {
+    await authed('/storage/v1/object/photos', { method: 'DELETE', headers: json, body: JSON.stringify({ prefixes: [id + '/full.jpg', id + '/thumb.jpg'] }) });
+  }
+  async function add(p) {
+    const put = async (name, blob) => {
+      const r = await authed('/storage/v1/object/photos/' + p.id + '/' + name, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
+      if (!r.ok) throw fail(r.status);
+    };
+    try {
+      await put('full.jpg', p.full);
+      await put('thumb.jpg', p.thumb);
+      const r = await authed('/rest/v1/photos', { method: 'POST', headers: Object.assign({ Prefer: 'return=minimal' }, json), body: JSON.stringify({ id: p.id, title: p.title, place: p.place, tags: p.tags, w: p.w, h: p.h }) });
+      if (!r.ok) throw fail(r.status);
+    } catch (e) {
+      try { await removeFiles(p.id); } catch (x) { /* nothing more to clean */ }
+      throw e;
+    }
+  }
+  async function remove(id) {
+    const r = await authed('/rest/v1/photos?id=eq.' + encodeURIComponent(id), { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
+    if (!r.ok) throw fail(r.status);
+    try { await removeFiles(id); } catch (e) { /* the row is gone; files can be cleaned up later */ }
+  }
+  return {
+    configured, list, add, remove, signIn,
+    signOut() { session = null; save(); },
+    signedIn() { return !!session; },
+    url(id, kind) { return base + '/storage/v1/object/public/photos/' + id + '/' + kind + '.jpg'; },
+  };
+})();
+/*BACKEND-END*/
 const $ = (id) => document.getElementById(id);
 const grid = $('grid'), chipsEl = $('chips'), lb = $('lb'), track = $('track'), thumbsEl = $('thumbs'), up = $('up');
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const pad = (n) => String(n).padStart(2, '0');
 
-/* Uploads are stored in this browser (IndexedDB). They are not sent anywhere. */
-let uploads = [];          // this browser's saved uploads, newest first
-let storeOk = false;       // IndexedDB is usable
+let uploads = [];          // photos loaded from the backend, newest first
 let pending = false;       // a refresh arrived while the viewer was open
 
 const seeds = SEED.map((p, i) => ({ key: 's:' + i, src: p.src, w: p.w, h: p.h, title: p.title, place: p.place, tags: p.tags, exif: p.exif, uploaded: false }));
 let all = [], visible = [], activeTag = 'All', current = 0, opener = null;
 
 function str(v, n) { return typeof v === 'string' ? v.trim().slice(0, n) : ''; }
-const urlCache = new Map();
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function normalize(row) {
+  if (!row || typeof row.id !== 'string' || !UUID_RE.test(row.id)) return null;
   let w = Number(row.w), h = Number(row.h);
   if (!(w > 0 && h > 0 && w < 20000 && h < 20000)) { w = 1000; h = 1000; }
-  const at = Number(row.at) || 0;
+  const at = Date.parse(row.created_at) || 0;
   const tags = Array.isArray(row.tags) ? row.tags.map((t) => str(t, 24)).filter(Boolean).slice(0, 5) : [];
   const when = at ? new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
-  if (!urlCache.has(row.id)) urlCache.set(row.id, URL.createObjectURL(row.blob));
   return {
-    key: 'u:' + row.id, src: urlCache.get(row.id), w, h, at, id: row.id,
+    key: 'r:' + row.id, id: row.id, src: Backend.url(row.id, 'full'), thumb: Backend.url(row.id, 'thumb'), w, h, at,
     title: str(row.title, 80) || 'Untitled', place: str(row.place, 80),
     tags: ['Uploads', ...tags.filter((t) => t !== 'Uploads')],
     exif: when ? 'Uploaded ' + when : 'Uploaded', uploaded: true,
@@ -341,7 +435,7 @@ function tileFor(p) {
   b.style.aspectRatio = p.w + ' / ' + p.h;
   b.setAttribute('aria-label', 'Open ' + p.title);
   const img = document.createElement('img');
-  img.loading = 'lazy'; img.alt = p.place ? p.title + ', ' + p.place : p.title; img.src = p.src;
+  img.loading = 'lazy'; img.alt = p.place ? p.title + ', ' + p.place : p.title; img.src = p.thumb || p.src;
   img.addEventListener('error', () => { img.style.visibility = 'hidden'; });
   const cap = document.createElement('span'); cap.className = 'cap';
   const t = document.createElement('b'); t.textContent = p.title;
@@ -416,14 +510,14 @@ function buildViewer() {
     b.className = 'thumb';
     b.setAttribute('aria-label', 'Go to ' + p.title);
     b.style.aspectRatio = p.w + ' / ' + p.h;
-    const img = document.createElement('img'); img.alt = ''; img.src = p.src;
+    const img = document.createElement('img'); img.alt = ''; img.src = p.thumb || p.src;
     b.appendChild(img);
     b.addEventListener('click', () => go(pos));
     return b;
   }));
 }
 
-function canDelete(p) { return !!p.uploaded; }
+function canDelete(p) { return !!(p.uploaded && Backend.signedIn()); }
 let armTimer = 0;
 function disarm() { clearTimeout(armTimer); armTimer = 0; const d = $('del'); d.textContent = 'Delete photo'; d.classList.remove('armed'); }
 
@@ -482,7 +576,7 @@ $('prev').addEventListener('click', () => go(current - 1));
 $('next').addEventListener('click', () => go(current + 1));
 $('close').addEventListener('click', closeViewer);
 
-/* Two-step delete: the first press arms it, the second removes the photo from this browser. */
+/* Two-step delete: the first press arms it, the second removes the photo for everyone. */
 $('del').addEventListener('click', async () => {
   const p = visible[current];
   if (!p || !canDelete(p)) return;
@@ -494,13 +588,12 @@ $('del').addEventListener('click', async () => {
   }
   disarm(); d.disabled = true;
   try {
-    await idbDelete(p.id);
+    await Backend.remove(p.id);
     uploads = uploads.filter((x) => x.id !== p.id);
-    const u = urlCache.get(p.id); if (u) { URL.revokeObjectURL(u); urlCache.delete(p.id); }
     pending = true;
     closeViewer();
   } catch (e) {
-    $('mExif').textContent = "Couldn't delete this photo.";
+    $('mExif').textContent = e && e.code === 'locked' ? 'Unlock uploads to delete photos.' : "Couldn't delete this photo.";
   } finally { d.disabled = false; }
 });
 
@@ -538,10 +631,15 @@ function addFiles(files) {
   syncGo();
 }
 
+function gmsg(text, err) { const m = $('gateMsg'); m.textContent = text || ''; m.classList.toggle('err', !!err); }
+function syncGate() {
+  const on = Backend.signedIn();
+  $('gate').hidden = on; $('uploader').hidden = !on; $('lockBtn').hidden = !on;
+}
 function openUp() {
-  clearQueue(); msg('');
+  clearQueue(); msg(''); gmsg(''); syncGate();
   up.hidden = false; lockScroll(true);
-  $('upClose').focus({ preventScroll: true });
+  (Backend.signedIn() ? $('upClose') : $('gatePw')).focus({ preventScroll: true });
 }
 function closeUp() {
   if (upBusy) return;
@@ -553,54 +651,66 @@ function closeUp() {
 async function prep(file) {
   let bmp;
   try { bmp = await createImageBitmap(file); } catch (e) { throw { code: 'unreadable' }; }
-  const s = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
-  const w = Math.max(1, Math.round(bmp.width * s)), h = Math.max(1, Math.round(bmp.height * s));
-  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-  const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, w, h); cx.drawImage(bmp, 0, 0, w, h);
+  const render = async (max, quality) => {
+    const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, w, h); cx.drawImage(bmp, 0, 0, w, h);
+    const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', quality));
+    if (!blob) throw { code: 'unreadable' };
+    return { blob, w, h };
+  };
+  const full = await render(2400, 0.86);
+  const thumb = await render(800, 0.8);
   if (bmp.close) bmp.close();
-  const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.86));
-  if (!blob) throw { code: 'unreadable' };
-  return { blob, w, h };
+  return { full: full.blob, thumb: thumb.blob, w: full.w, h: full.h };
+}
+function uuid() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16)); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+  const x = [...b].map((n) => n.toString(16).padStart(2, '0')).join('');
+  return x.slice(0, 8) + '-' + x.slice(8, 12) + '-' + x.slice(12, 16) + '-' + x.slice(16, 20) + '-' + x.slice(20);
 }
 function reason(e) {
   switch (e && (e.code || (e.name === 'QuotaExceededError' ? 'quota_exceeded' : ''))) {
+    case 'locked': return 'Your session ended. Unlock again to continue.';
+    case 'forbidden': return 'The server refused this upload. Check that setup.sql was run.';
+    case 'network': return "Couldn't reach the server.";
     case 'unreadable': return "Couldn't read this image.";
     case 'too_large': return 'This file is too large.';
     case 'unsupported_type': return 'This file type is not supported.';
     case 'quota_or_state': return 'Storage for this page is full.';
-    case 'quota_exceeded': return 'This browser has no room left for more photos.';
-    case 'rate_limited': return 'Too many uploads at once. Try again in a moment.';
+        case 'rate_limited': return 'Too many uploads at once. Try again in a moment.';
     default: return "Couldn't save this photo.";
   }
 }
 
 async function startUpload() {
-  if (!storeOk || upBusy) return;
+  if (upBusy || !Backend.signedIn()) return;
   upBusy = true; syncGo(); msg('');
   const place = str($('upPlace').value, 80);
   const tags = $('upTags').value.split(',').map((t) => str(t, 24)).filter(Boolean).slice(0, 5);
-  let added = 0, failed = 0, stop = false;
+  let added = 0, failed = 0, stop = false, locked = false;
   for (const q of queue) {
     if (stop) break;
     if (q.state === 'done') continue;
     if (q.state === 'invalid') { failed++; continue; }
     try {
       q.st.classList.remove('err'); q.st.textContent = 'Resizing…';
-      const { blob, w, h } = await prep(q.file);
-      q.st.textContent = 'Saving…';
-      const id = (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2));
-      const row = { id, blob, w, h, title: str(q.inp.value, 80) || 'Untitled', place, tags, at: Date.now() };
-      await idbPut(row);
-      uploads = [normalize(row), ...uploads];
+      const { full, thumb, w, h } = await prep(q.file);
+      q.st.textContent = 'Uploading…';
+      await Backend.add({ id: uuid(), full, thumb, w, h, title: str(q.inp.value, 80) || 'Untitled', place, tags });
       q.state = 'done'; q.st.textContent = 'Added'; added++;
     } catch (e) {
       q.state = 'error'; failed++;
       q.st.textContent = reason(e); q.st.classList.add('err');
-      if (e && e.name === 'QuotaExceededError') stop = true;
+      if (e && e.code === 'locked') { locked = true; stop = true; }
+      if (e && (e.code === 'rate_limited' || e.code === 'network')) stop = true;
     }
   }
   upBusy = false; syncGo();
-  if (added) { uploads.sort((a, b) => b.at - a.at); refresh(); }
+  if (added) await load();
+  if (locked) { syncGate(); gmsg('Your session ended. Enter the password to continue.', true); return; }
   if (!failed) { closeUp(); return; }
   msg(added ? added + ' added. Fix or remove the rest, then try again.' : 'Nothing was added.', true);
 }
@@ -637,42 +747,37 @@ addEventListener('resize', () => {
   if (!lb.hidden) track.scrollLeft = current * track.clientWidth;
 });
 
-/* Local store */
-let idbP = null;
-function conn() {
-  if (idbP) return idbP;
-  idbP = new Promise((res, rej) => {
-    const r = indexedDB.open('quiet-hours', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('photos', { keyPath: 'id' });
-    r.onsuccess = () => res(r.result);
-    r.onerror = () => rej(r.error);
-  });
-  return idbP;
-}
-async function idbAll() {
-  const d = await conn();
-  return new Promise((res, rej) => { const q = d.transaction('photos').objectStore('photos').getAll(); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
-}
-async function idbPut(row) {
-  const d = await conn();
-  return new Promise((res, rej) => { const t = d.transaction('photos', 'readwrite'); t.objectStore('photos').put(row); t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); });
-}
-async function idbDelete(id) {
-  const d = await conn();
-  return new Promise((res, rej) => { const t = d.transaction('photos', 'readwrite'); t.objectStore('photos').delete(id); t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); });
-}
-function canUpload() { return storeOk; }
+/* Backend wiring */
+function canUpload() { return Backend.configured; }
 function refresh() { if (!lb.hidden) { pending = true; return; } recompute(); }
+async function load() {
+  if (!Backend.configured) return;
+  try {
+    uploads = (await Backend.list()).map(normalize).filter(Boolean);
+    refresh();
+  } catch (e) { /* keep what is on screen */ }
+}
+
+$('gate').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const pw = $('gatePw').value;
+  if (!pw) { gmsg('Enter the password.', true); return; }
+  const b = $('gateGo'); b.disabled = true; gmsg('');
+  try {
+    await Backend.signIn(pw);
+    $('gatePw').value = '';
+    syncGate(); syncGo();
+    $('file').focus({ preventScroll: true });
+  } catch (err) {
+    gmsg(err && err.code === 'bad_password' ? 'That password is not right.' : "Couldn't reach the server. Try again.", true);
+  } finally { b.disabled = false; }
+});
+$('gateCancel').addEventListener('click', closeUp);
+$('lockBtn').addEventListener('click', () => { if (upBusy) return; Backend.signOut(); clearQueue(); syncGate(); gmsg(''); $('gatePw').focus({ preventScroll: true }); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
 
 recompute();
-(async () => {
-  try {
-    if (!window.indexedDB) throw new Error('no idb');
-    uploads = (await idbAll()).map(normalize).sort((a, b) => b.at - a.at);
-    storeOk = true;
-  } catch (e) { storeOk = false; }
-  if (storeOk) { $('upOpen').hidden = false; refresh(); } else { $('upNote').hidden = false; }
-})();
+if (Backend.configured) { $('upOpen').hidden = false; load(); } else { $('upNote').hidden = false; }
 </script>
 </body>
 </html>
