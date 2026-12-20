@@ -331,6 +331,11 @@ const Backend = (() => {
   if (session && !session.refresh_token) session = null;
   const save = () => { try { if (session) localStorage.setItem(SKEY, JSON.stringify(session)); else localStorage.removeItem(SKEY); } catch (e) { /* storage blocked */ } };
   const fail = (status) => ({ code: status === 401 ? 'locked' : status === 403 ? 'forbidden' : status === 413 ? 'too_large' : status === 429 ? 'rate_limited' : 'server', status });
+  async function failFrom(r, step) {
+    const e = fail(r.status); e.step = step;
+    try { const j = await r.json(); e.detail = String((j && (j.message || j.error_description || j.error || j.msg)) || '').slice(0, 160); } catch (x) { e.detail = ''; }
+    return e;
+  }
   async function call(path, init) {
     try { return await fetch(base + path, init); } catch (e) { throw { code: 'network' }; }
   }
@@ -372,13 +377,13 @@ const Backend = (() => {
   async function add(p) {
     const put = async (name, blob) => {
       const r = await authed('/storage/v1/object/photos/' + p.id + '/' + name, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
-      if (!r.ok) throw fail(r.status);
+      if (!r.ok) throw await failFrom(r, 'file');
     };
     try {
       await put('full.jpg', p.full);
       await put('thumb.jpg', p.thumb);
       const r = await authed('/rest/v1/photos', { method: 'POST', headers: Object.assign({ Prefer: 'return=minimal' }, json), body: JSON.stringify({ id: p.id, title: p.title, place: p.place, tags: p.tags, w: p.w, h: p.h }) });
-      if (!r.ok) throw fail(r.status);
+      if (!r.ok) throw await failFrom(r, 'list');
     } catch (e) {
       try { await removeFiles(p.id); } catch (x) { /* nothing more to clean */ }
       throw e;
@@ -674,14 +679,14 @@ function uuid() {
 function reason(e) {
   switch (e && (e.code || (e.name === 'QuotaExceededError' ? 'quota_exceeded' : ''))) {
     case 'locked': return 'Your session ended. Unlock again to continue.';
-    case 'forbidden': return 'The server refused this upload. Check that setup.sql was run.';
+    case 'forbidden': return 'Refused by Supabase' + (e.step ? ' while saving the ' + e.step : '') + (e.detail ? ': ' + e.detail : '.') + ' Run the latest setup.sql.';
     case 'network': return "Couldn't reach the server.";
     case 'unreadable': return "Couldn't read this image.";
     case 'too_large': return 'This file is too large.';
     case 'unsupported_type': return 'This file type is not supported.';
     case 'quota_or_state': return 'Storage for this page is full.';
         case 'rate_limited': return 'Too many uploads at once. Try again in a moment.';
-    default: return "Couldn't save this photo.";
+    default: return "Couldn't save this photo" + (e && e.status ? ' (error ' + e.status + (e.detail ? ': ' + e.detail : '') + ').' : '.');
   }
 }
 
